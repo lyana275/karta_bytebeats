@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Карта добрых дел</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; padding: 0; height: 100vh; display: flex; position: relative; }
+    
+    /* Картинка в правом верхнем углу */
+    #top-logo {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 80px;
+      height: 80px;
+      object-fit: contain;
+      z-index: 1000;
+    }
+
+    .form-container { width: 350px; padding: 10px; background: #f0f0f0; overflow-y: auto; }
+    #map { flex: 1; height: 100%; }
+    input, button, select, textarea { margin: 5px 0; padding: 5px; width: 100%; }
+    textarea { resize: none; height: 60px; }
+    .marker-popup img { 
+      width: 100px; 
+      height: 100px; 
+      object-fit: cover; 
+      display: block; 
+      margin: 5px 0; 
+    }
+    .marker-popup hr {
+      margin: 5px 0;
+      border: 0.5px solid #ccc;
+    }
+    .marker-popup button {
+      font-size: 12px;
+      padding: 2px 5px;
+      margin-top: 3px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Логотип в правом верхнем углу -->
+<img id="top-logo" src="https://rosatom.ru/upload/new_logo_main/Rosatom_Vertical_ru.svg" alt="Логотип">
+
+<div class="form-container">
+  <h2>Регистрация / Вход</h2>
+  <input type="text" id="username" placeholder="Ваше имя">
+  <button onclick="registerUser()">Войти / Зарегистрироваться</button>
+  <p id="welcome"></p>
+
+  <h2>Добавить НКО</h2>
+  <input type="text" id="nkoName" placeholder="Название НКО">
+  <input type="text" id="nkoCity" placeholder="Город">
+  <input type="text" id="nkoAddress" placeholder="Адрес (необязательно)">
+  <input type="text" id="nkoContact" placeholder="Контакт">
+  <input type="text" id="nkoImg" placeholder="Ссылка на картинку (необязательно)">
+  <textarea id="nkoDesc" placeholder="Описание деятельности (2-3 предложения)"></textarea>
+  <select id="nkoCategory">
+    <option value="Социальные">Социальные</option>
+    <option value="Культурные">Культурные</option>
+    <option value="Экологические">Экологические</option>
+  </select>
+  <button id="addNkoBtn" onclick="addNko()" disabled>Добавить НКО</button>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const cities = {
+    "Москва": [55.7558, 37.6173],
+    "Санкт-Петербург": [59.9343, 30.3351],
+    "Новосибирск": [55.0084, 82.9357],
+    "Екатеринбург": [56.8389, 60.6057],
+    "Нижний Новгород": [56.2965, 43.9361],
+    "Казань": [55.7903, 49.1347],
+    "Челябинск": [55.1644, 61.4368],
+    "Самара": [53.1959, 50.1000],
+    "Омск": [54.9885, 73.3242],
+    "Ростов-на-Дону": [47.2357, 39.7015],
+    "Уфа": [54.7388, 55.9721],
+    "Красноярск": [56.0153, 92.8932]
+  };
+
+  const map = L.map('map').setView([55.7558, 37.6173], 4);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  let currentUser = null;
+  window.onload = () => {
+    const savedUser = localStorage.getItem('currentUser');
+    if (savedUser) {
+      currentUser = savedUser;
+      document.getElementById('welcome').innerText = `Привет, ${savedUser}! Теперь вы можете добавлять НКО.`;
+      document.getElementById('addNkoBtn').disabled = false;
+    }
+    renderNkos();
+  };
+
+  function registerUser() {
+    const name = document.getElementById('username').value.trim();
+    if (!name) return alert("Введите имя");
+    currentUser = name;
+    localStorage.setItem('currentUser', name);
+    document.getElementById('welcome').innerText = `Привет, ${name}! Теперь вы можете добавлять НКО.`;
+    document.getElementById('addNkoBtn').disabled = false;
+  }
+
+  let nkos = JSON.parse(localStorage.getItem('nkos') || '[]');
+  let markers = [];
+
+  function saveNkos() { localStorage.setItem('nkos', JSON.stringify(nkos)); }
+
+  function escapeHTML(str) {
+    return str.replace(/[&<>"']/g, function(m) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]; });
+  }
+
+  function renderNkos() {
+    markers.forEach(m => map.removeLayer(m));
+    markers = [];
+
+    const grouped = {};
+    nkos.forEach((nko, index) => {
+        const key = nko.coords.join(',');
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push({nko, index});
+    });
+
+    for (const key in grouped) {
+        const items = grouped[key];
+        const coords = items[0].nko.coords;
+
+        let popupContent = '<div class="marker-popup" style="font-size:14px;">';
+        items.forEach(item => {
+            const nko = item.nko;
+            popupContent += `
+                <b>${escapeHTML(nko.name)}</b><br>
+                <i>${escapeHTML(nko.desc || '')}</i><br>
+                Категория: ${escapeHTML(nko.category)}<br>
+                Город: ${escapeHTML(nko.city)}</b><br>
+                Адрес: ${escapeHTML(nko.address || '—')}<br>
+                Контакт: ${escapeHTML(nko.contact || '—')}<br>
+                ${nko.img ? `<img src="${escapeHTML(nko.img)}">` : ''}
+                <button onclick="deleteNko(${item.index})">Удалить</button>
+                <hr>
+            `;
+        });
+        popupContent += '</div>';
+
+        const marker = L.marker(coords).addTo(map).bindPopup(popupContent);
+        markers.push(marker);
+    }
+  }
+
+  function addNko() {
+    if (!currentUser) return alert("Сначала войдите");
+
+    const name = document.getElementById('nkoName').value.trim();
+    const city = document.getElementById('nkoCity').value.trim();
+    const address = document.getElementById('nkoAddress').value.trim();
+    const contact = document.getElementById('nkoContact').value.trim();
+    const img = document.getElementById('nkoImg').value.trim();
+    const desc = document.getElementById('nkoDesc').value.trim();
+    const category = document.getElementById('nkoCategory').value;
+
+    if (!name || !city) return alert("Нужно имя НКО и город");
+
+    let coords = cities[city];
+    if (!coords) {
+      coords = [55.7558, 37.6173]; 
+      alert("Город не найден в списке, метка будет добавлена в Москве");
+    }
+
+    const newNko = {name, city, address, contact, img, desc, category, coords};
+    nkos.push(newNko);
+    saveNkos();
+    renderNkos();
+
+    document.getElementById('nkoName').value = '';
+    document.getElementById('nkoCity').value = '';
+    document.getElementById('nkoAddress').value = '';
+    document.getElementById('nkoContact').value = '';
+    document.getElementById('nkoImg').value = '';
+    document.getElementById('nkoDesc').value = '';
+  }
+
+  function deleteNko(index) {
+    if (!confirm("Удалить эту НКО?")) return;
+    nkos.splice(index, 1);
+    saveNkos();
+    renderNkos();
+  }
+</script>
+
+</body>
+</html>
